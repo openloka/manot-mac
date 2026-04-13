@@ -5,6 +5,7 @@ import AppKit
 /// Highlights: Headers (blue/bold), Bold (**), Italic (_), `code`, URLs
 struct SyntaxTextEditor: NSViewRepresentable {
     @Binding var text: String
+    var noteId: UUID?
     var onChange: () -> Void
     var scrollSyncManager: ScrollSyncManager?
     @Environment(\.colorScheme) private var colorScheme
@@ -16,8 +17,19 @@ struct SyntaxTextEditor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
-        guard let textView = scrollView.documentView as? NSTextView else { return scrollView }
+        let textView = ImageDropTextView()
+        textView.coordinator = context.coordinator
+
+        let scrollView = NSScrollView()
+        scrollView.documentView = textView
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+
+        textView.autoresizingMask = [.width]
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.isVerticallyResizable = true
 
         context.coordinator.textView = textView
         textView.delegate = context.coordinator
@@ -41,12 +53,15 @@ struct SyntaxTextEditor: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.isHorizontallyResizable = false
 
+        // Register for image drag types
+        textView.registerForDraggedTypes([.fileURL, .png, .tiff])
+
         applyHighlighting(to: textView)
-        
+
         if let scrollSyncManager = scrollSyncManager {
             scrollSyncManager.editorScrollView = scrollView
         }
-        
+
         return scrollView
     }
 
@@ -77,6 +92,10 @@ struct SyntaxTextEditor: NSViewRepresentable {
         var parent: SyntaxTextEditor
         weak var textView: NSTextView?
         private var highlightTask: Task<Void, Never>?
+
+        private static let supportedImageExtensions: Set<String> = [
+            "png", "jpg", "jpeg", "gif", "webp", "tiff", "bmp", "heic"
+        ]
 
         init(_ parent: SyntaxTextEditor) {
             self.parent = parent
@@ -165,6 +184,82 @@ struct SyntaxTextEditor: NSViewRepresentable {
                 self.parent.applyHighlighting(to: textView)
             }
         }
+
+        // MARK: - Image Handling
+
+        /// Handle pasted image data from clipboard.
+        @MainActor
+        func handlePasteImage() -> Bool {
+            let pb = NSPasteboard.general
+
+            // Try image data first (screenshots, copied images)
+            if let imageData = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
+                let data: Data
+                let ext: String
+                if let pngData = pb.data(forType: .png) {
+                    data = pngData
+                    ext = "png"
+                } else if let img = NSImage(data: imageData),
+                          let tiffRep = img.tiffRepresentation,
+                          let bitmapRep = NSBitmapImageRep(data: tiffRep),
+                          let pngData = bitmapRep.representation(using: .png, properties: [:]) {
+                    data = pngData
+                    ext = "png"
+                } else {
+                    return false
+                }
+                return insertImageData(data, fileExtension: ext)
+            }
+
+            // Try file URLs (dragged image files)
+            if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL] {
+                for url in urls {
+                    if Self.supportedImageExtensions.contains(url.pathExtension.lowercased()) {
+                        if insertImageFile(url) { return true }
+                    }
+                }
+            }
+
+            return false
+        }
+
+        /// Handle a dropped image file URL.
+        @MainActor
+        func handleDroppedFile(_ url: URL) -> Bool {
+            guard Self.supportedImageExtensions.contains(url.pathExtension.lowercased()) else { return false }
+            return insertImageFile(url)
+        }
+
+        @MainActor
+        private func insertImageData(_ data: Data, fileExtension: String) -> Bool {
+            guard let noteId = parent.noteId,
+                  let path = ImageStorageManager.saveImage(data: data, noteId: noteId, fileExtension: fileExtension) else { return false }
+            insertMarkdownImageAtCursor(path: path, alt: "image")
+            return true
+        }
+
+        @MainActor
+        private func insertImageFile(_ url: URL) -> Bool {
+            guard let noteId = parent.noteId,
+                  let path = ImageStorageManager.copyImage(from: url, noteId: noteId) else { return false }
+            let alt = url.deletingPathExtension().lastPathComponent
+            insertMarkdownImageAtCursor(path: path, alt: alt)
+            return true
+        }
+
+        @MainActor
+        private func insertMarkdownImageAtCursor(path: String, alt: String) {
+            guard let textView = textView else { return }
+            let markdown = "![" + alt + "](" + path + ")"
+            let range = textView.selectedRange()
+
+            if textView.shouldChangeText(in: range, replacementString: markdown) {
+                textView.replaceCharacters(in: range, with: markdown)
+                textView.didChangeText()
+                let newPos = range.location + markdown.count
+                textView.setSelectedRange(NSRange(location: newPos, length: 0))
+            }
+        }
     }
 
     // MARK: - Syntax Highlighting
@@ -175,5 +270,45 @@ struct SyntaxTextEditor: NSViewRepresentable {
 
         var highlighter = MarkdownHighlighter(storage: storage, text: text)
         highlighter.highlight()
+    }
+}
+
+// MARK: - ImageDropTextView
+
+/// Custom NSTextView subclass that intercepts paste and drag-drop operations
+/// to handle image content.
+final class ImageDropTextView: NSTextView {
+    weak var coordinator: SyntaxTextEditor.Coordinator?
+
+    override func paste(_ sender: Any?) {
+        if let coordinator, coordinator.handlePasteImage() {
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if hasImageFiles(sender) { return .copy }
+        return super.draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let coordinator else { return super.performDragOperation(sender) }
+
+        let pb = sender.draggingPasteboard
+        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL] {
+            for url in urls {
+                if coordinator.handleDroppedFile(url) { return true }
+            }
+        }
+
+        return super.performDragOperation(sender)
+    }
+
+    private func hasImageFiles(_ info: NSDraggingInfo) -> Bool {
+        let pb = info.draggingPasteboard
+        guard let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL] else { return false }
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "tiff", "bmp", "heic"]
+        return urls.contains { imageExts.contains($0.pathExtension.lowercased()) }
     }
 }

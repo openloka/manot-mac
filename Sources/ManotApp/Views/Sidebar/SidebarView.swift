@@ -220,6 +220,7 @@ struct SidebarView: View {
 
     func deleteNote(_ note: Note) {
         if selectedNote?.id == note.id { selectedNote = nil }
+        ImageStorageManager.deleteImages(for: note.id)
         modelContext.delete(note)
     }
 

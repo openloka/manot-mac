@@ -34,6 +34,7 @@ struct SearchResultsView: View {
                         selectedNote: $selectedNote,
                         onDelete: {
                             if selectedNote?.id == note.id { selectedNote = nil }
+                            ImageStorageManager.deleteImages(for: note.id)
                             modelContext.delete(note)
                         }
                     )
