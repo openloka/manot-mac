@@ -14,6 +14,7 @@ struct SidebarView: View {
 
     @Binding var selectedNote: Note?
     @Binding var searchText: String
+    var tabManager: TabManager
 
     @State private var isCreatingRootFolder = false
     @State private var newRootFolderName = ""
@@ -202,7 +203,7 @@ struct SidebarView: View {
     func createNote(in folder: Folder?) {
         let note = Note(title: "Untitled", content: "", folder: folder, sortOrder: 0)
         modelContext.insert(note)
-        selectedNote = note
+        tabManager.openNote(id: note.id)
     }
 
     func startCreatingRootFolder() {
@@ -219,7 +220,7 @@ struct SidebarView: View {
     }
 
     func deleteNote(_ note: Note) {
-        if selectedNote?.id == note.id { selectedNote = nil }
+        tabManager.closeTabsForNote(id: note.id)
         modelContext.delete(note)
     }
 
