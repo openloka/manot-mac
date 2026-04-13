@@ -20,6 +20,7 @@ struct EditorView: View {
     @Binding var isZenMode: Bool
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var themeManager: ThemeManager
+    @EnvironmentObject private var syncMonitor: SyncMonitor
 
     @State private var editorMode: EditorMode = .edit
     @State private var saveTask: Task<Void, Never>?
@@ -126,10 +127,11 @@ struct EditorView: View {
             Spacer()
 
             // Sync status indicator
-            Image(systemName: "checkmark.icloud")
-                .foregroundColor(.secondary)
+            Image(systemName: syncMonitor.status.iconName)
+                .foregroundColor(syncMonitor.status.color)
                 .font(.caption)
-                .help("Synced to iCloud")
+                .symbolEffect(.pulse, isActive: syncMonitor.status == .syncing)
+                .help(syncMonitor.status.label)
         }
         .padding(.horizontal, 28)
         .padding(.top, 20)

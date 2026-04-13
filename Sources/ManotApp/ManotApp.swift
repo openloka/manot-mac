@@ -5,15 +5,15 @@ import SwiftData
 struct ManotApp: App {
     let modelContainer: ModelContainer
     @StateObject private var themeManager = ThemeManager()
+    @StateObject private var syncMonitor = SyncMonitor()
 
     init() {
         do {
             let schema = Schema([Note.self, Folder.self])
-            // Note: Change to .automatic after adding the iCloud capability in Xcode
             let config = ModelConfiguration(
                 schema: schema,
                 isStoredInMemoryOnly: false,
-                cloudKitDatabase: .none
+                cloudKitDatabase: .automatic
             )
             modelContainer = try ModelContainer(for: schema, configurations: config)
         } catch {
@@ -26,6 +26,7 @@ struct ManotApp: App {
             ContentView()
                 .frame(minWidth: 780, minHeight: 520)
                 .environmentObject(themeManager)
+                .environmentObject(syncMonitor)
                 .preferredColorScheme(themeManager.current.colorScheme)
         }
         .modelContainer(modelContainer)
