@@ -283,6 +283,8 @@ struct MarkdownPreviewView: View {
             orderedListItemLine(prefix, text: text, indent: indentLevel)
         } else if trimmed.hasPrefix("[^") && trimmed.contains("]:") {
             footnoteLine(trimmed)
+        } else if let imageMatch = parseImageLine(trimmed) {
+            imageView(alt: imageMatch.alt, path: imageMatch.path)
         } else if trimmed.isEmpty {
             Spacer().frame(height: 8)
         } else {
@@ -474,6 +476,93 @@ struct MarkdownPreviewView: View {
             )
             .padding(.vertical, 8)
         }
+    }
+
+    // MARK: - Image Rendering
+
+    private struct ImageMatch {
+        let alt: String
+        let path: String
+    }
+
+    /// Parse a line like `![alt text](path/to/image.png)`.
+    /// Only matches if the entire trimmed line is a single image reference.
+    private func parseImageLine(_ line: String) -> ImageMatch? {
+        let pattern = #"^!\[([^\]]*)\]\(([^)]+)\)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)),
+              match.numberOfRanges == 3 else { return nil }
+        let nsLine = line as NSString
+        let alt = nsLine.substring(with: match.range(at: 1))
+        let path = nsLine.substring(with: match.range(at: 2))
+        return ImageMatch(alt: alt, path: path)
+    }
+
+    @ViewBuilder
+    private func imageView(alt: String, path: String) -> some View {
+        if path.hasPrefix("http://") || path.hasPrefix("https://") {
+            // Remote image
+            AsyncImage(url: URL(string: path)) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 600)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                case .failure:
+                    imagePlaceholder(alt: alt, isError: true)
+                default:
+                    ProgressView()
+                        .frame(height: 100)
+                }
+            }
+            .padding(.vertical, 8)
+        } else {
+            // Local file
+            let url = URL(fileURLWithPath: path)
+            if let nsImage = NSImage(contentsOf: url) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: 600)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .padding(.vertical, 8)
+                    .contextMenu {
+                        Button("Reveal in Finder") {
+                            NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
+                        }
+                        Button("Copy Image") {
+                            let pb = NSPasteboard.general
+                            pb.clearContents()
+                            pb.writeObjects([nsImage])
+                        }
+                    }
+            } else {
+                imagePlaceholder(alt: alt, isError: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func imagePlaceholder(alt: String, isError: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: isError ? "photo.badge.exclamationmark" : "photo")
+                .foregroundColor(.secondary)
+            Text(alt.isEmpty ? "Image not found" : alt)
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color(.textBackgroundColor).opacity(0.5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                )
+        )
+        .padding(.vertical, 4)
     }
 
     private func markdownInline(_ text: String) -> AttributedString {

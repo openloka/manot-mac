@@ -230,11 +230,23 @@ struct FolderRowView: View {
     }
 
     private func deleteFolder() {
+        // Clean up images for all notes in this folder (and subfolders via cascade)
+        let noteIds = collectNoteIds(in: folder)
+        ImageStorageManager.deleteImages(for: noteIds)
         modelContext.delete(folder)
     }
 
     private func deleteNote(_ note: Note) {
+        ImageStorageManager.deleteImages(for: note.id)
         modelContext.delete(note)
+    }
+
+    private func collectNoteIds(in folder: Folder) -> [UUID] {
+        var ids = folder.sortedNotes.map(\.id)
+        for sub in folder.sortedSubfolders {
+            ids.append(contentsOf: collectNoteIds(in: sub))
+        }
+        return ids
     }
 
     private func moveNote(id: UUID, toFolder destination: Folder) {

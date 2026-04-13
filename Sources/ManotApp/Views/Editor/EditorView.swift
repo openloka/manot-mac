@@ -178,7 +178,7 @@ struct EditorView: View {
     // MARK: - Syntax-Aware Editor
 
     private var syntaxEditor: some View {
-        SyntaxTextEditor(text: $note.content, onChange: {
+        SyntaxTextEditor(text: $note.content, noteId: note.id, onChange: {
             scheduleAutoSave()
         }, scrollSyncManager: scrollSyncManager)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -279,6 +279,14 @@ struct EditorView: View {
             }
             .help("Inline code")
 
+            Button {
+                insertImageFromFilePicker()
+            } label: {
+                Image(systemName: "photo")
+            }
+            .help("Insert Image (⌘⇧I)")
+            .keyboardShortcut("i", modifiers: [.command, .shift])
+
             Divider()
 
             Menu {
@@ -316,6 +324,24 @@ struct EditorView: View {
             object: nil,
             userInfo: ["prefix": prefix, "suffix": suffix]
         )
+    }
+
+    // MARK: - Image Insertion
+
+    private func insertImageFromFilePicker() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP, .tiff, .bmp, .heic]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = "Choose an image to insert"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        guard let path = ImageStorageManager.copyImage(from: url, noteId: note.id) else { return }
+        let alt = url.deletingPathExtension().lastPathComponent
+        let markdown = "\n![" + alt + "](" + path + ")\n"
+        note.content += markdown
+        scheduleAutoSave()
     }
 
     // MARK: - Task Toggle
